@@ -138,10 +138,36 @@ class OSSHandler(BaseHandler, EnforceOverrides):
         else:
             # Standard loading for local models or when no specific tokenizer path is provided
             self.tokenizer = AutoTokenizer.from_pretrained(**load_kwargs)
-            config = AutoConfig.from_pretrained(**load_kwargs)
+            # AutoConfig may fail when the installed transformers does not yet
+            # recognize a very recent architecture (e.g. qwen3_5, released Feb
+            # 2026, before transformers 4.58 stabilized). vLLM 0.19+ has its own
+            # model registry and can still serve such models. Falling back to
+            # tokenizer.model_max_length keeps the spin-up flow intact instead
+            # of blocking inference on a metadata-only API.
+            try:
+                config = AutoConfig.from_pretrained(**load_kwargs)
+            except Exception as e:
+                print(
+                    f"[base_oss_handler] AutoConfig.from_pretrained failed for "
+                    f"{self.model_path_or_id} ({type(e).__name__}: {e}); "
+                    f"falling back to tokenizer.model_max_length / handler default."
+                )
+                config = None
 
-        if hasattr(config, "max_position_embeddings"):
+        if config is not None and hasattr(config, "max_position_embeddings"):
             self.max_context_length = config.max_position_embeddings
+        # Cap by BFCL_VLLM_MAX_MODEL_LEN if set, so prompt-truncation logic
+        # below stays consistent with what vLLM is actually willing to serve.
+        _vllm_max = os.environ.get("BFCL_VLLM_MAX_MODEL_LEN")
+        if _vllm_max:
+            try:
+                _vllm_max = int(_vllm_max)
+                if hasattr(self, "max_context_length"):
+                    self.max_context_length = min(self.max_context_length, _vllm_max)
+                else:
+                    self.max_context_length = _vllm_max
+            except (TypeError, ValueError):
+                pass
         elif self.tokenizer.model_max_length is not None:
             self.max_context_length = self.tokenizer.model_max_length
         else:
@@ -175,6 +201,20 @@ class OSSHandler(BaseHandler, EnforceOverrides):
                             str(gpu_memory_utilization),
                             "--trust-remote-code",
                         ]
+                        # Optional --max-model-len override via env var. Needed
+                        # for models with very large default context (e.g. Qwen3.5
+                        # at 262144) that would otherwise allocate KV cache for
+                        # the full context, leaving no room for batching, and
+                        # in some vLLM 0.18-0.19 paths failing to load the
+                        # engine entirely (API server up but no model
+                        # registered → BFCL receives 404 from /v1/completions).
+                        # vllm-only by design; sglang uses --context-length and
+                        # is left as a separate concern.
+                        + (
+                            ["--max-model-len", os.environ["BFCL_VLLM_MAX_MODEL_LEN"]]
+                            if os.environ.get("BFCL_VLLM_MAX_MODEL_LEN")
+                            else []
+                        )
                         + (["--enable-lora"] if enable_lora else [])
                         + (
                             ["--max-lora-rank", str(max_lora_rank)]
