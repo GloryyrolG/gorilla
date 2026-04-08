@@ -39,6 +39,7 @@ from bfcl_eval.model_handler.local_inference.deepseek_reasoning import (
 )
 from bfcl_eval.model_handler.local_inference.falcon_fc import Falcon3FCHandler
 from bfcl_eval.model_handler.local_inference.gemma import GemmaHandler
+from bfcl_eval.model_handler.local_inference.gemma4 import Gemma4FCHandler
 from bfcl_eval.model_handler.local_inference.functiongemma import FunctionGemmaHandler
 from bfcl_eval.model_handler.local_inference.glm import GLMHandler
 from bfcl_eval.model_handler.local_inference.granite import (
@@ -1280,6 +1281,18 @@ local_inference_model_map = {
         org="Google",
         license="gemma-terms-of-use",
         model_handler=FunctionGemmaHandler,
+        input_price=None,
+        output_price=None,
+        is_fc_model=True,
+        underscore_to_dot=False,
+    ),
+    "google/gemma-4-E4B-it-FC": ModelConfig(
+        model_name="google/gemma-4-E4B-it",
+        display_name="Gemma-4-E4B-it (FC)",
+        url="https://blog.google/innovation-and-ai/technology/developers-tools/gemma-4/",
+        org="Google",
+        license="apache-2.0",
+        model_handler=Gemma4FCHandler,
         input_price=None,
         output_price=None,
         is_fc_model=True,
